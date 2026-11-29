@@ -143,3 +143,33 @@ def test_plot_items_report_from_json(tmp_path: Path):
     assert (out / 'items_by_construct.png').is_file()
     assert (out / 'items_ok_share.png').is_file()
     assert (out / 'items_by_scene_top.png').is_file()
+
+
+def test_lengths_frames_and_steps():
+    report_items = _load()
+    items = [
+        {
+            'construct': 'spatial_updating',
+            'status': 'ok',
+            'question_style': 'concise',
+            'encoding_step': 12,
+            'query_step': 14,
+            # Shown frames start before the encoding step: steps span the frames.
+            'image_paths': ['x/img_10.png', 'x/img_12.png', 'x/img_14.png'],
+        },
+        {
+            'construct': 'spatial_updating',
+            'status': 'ok',
+            'question_style': 'concise',
+            'encoding_step': 3,
+            'query_step': 4,
+            'image_paths': ['x/a.png'],  # no step in the name: query - encoding
+        },
+    ]
+    data = report_items.collect_items_summary(items)
+    row = data['lengths'][0]
+    assert row['n_ok'] == 2
+    assert row['frames'] == {'min': 1, 'median': 2.0, 'max': 3}
+    assert row['steps'] == {'min': 1, 'median': 2.5, 'max': 4}
+    assert row['frame_bins']['1'] == 1 and row['frame_bins']['2-4'] == 1
+    assert 'Frames shown and steps spanned' in report_items.format_items_summary(data)

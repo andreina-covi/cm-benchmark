@@ -9,6 +9,7 @@ Prints:
   - per-scene counts
   - per-construct counts
   - answer-label distributions for concise ok items
+  - frames shown and steps spanned (first to last shown frame) per construct
 
 ``--json-out`` writes structured data for plots/tables.
 ``-o`` / ``--txt-out`` saves the printed text.
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -67,6 +69,45 @@ def _status_counts(rows: list[dict]) -> Counter:
     return c
 
 
+# Frame-count bins for the length table; the last bin holds the largest budget.
+_IMG_STEP = re.compile(r'img_(\d+)\.\w+$')
+_FRAME_BINS = ((1, 1), (2, 4), (5, 8), (9, 16), (17, 24), (25, 32))
+
+
+def _n_steps(item: dict) -> int | None:
+    """Steps from the first to the last shown frame (``img_<step>`` names).
+
+    Falls back to query minus encoding step when a frame name has no step.
+    Shown frames can start before the encoding step (e.g. an invisible
+    displacement destination sighting), so the frames are used first.
+    """
+    found = [_IMG_STEP.search(Path(str(p)).name) for p in item.get('image_paths') or []]
+    if found and all(found):
+        nums = [int(m.group(1)) for m in found]
+        return max(nums) - min(nums)
+    enc, query = item.get('encoding_step'), item.get('query_step')
+    if enc is None or query is None:
+        return None
+    return int(query) - int(enc)
+
+
+def _spread(values: list[int]) -> dict:
+    """min / median / max of ``values`` (None when empty)."""
+    if not values:
+        return {'min': None, 'median': None, 'max': None}
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    median = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+    return {'min': ordered[0], 'median': median, 'max': ordered[-1]}
+
+
+def _frame_bin(n: int) -> str:
+    for lo, hi in _FRAME_BINS:
+        if lo <= n <= hi:
+            return str(lo) if lo == hi else f'{lo}-{hi}'
+    return f'>{_FRAME_BINS[-1][1]}'
+
+
 def collect_items_summary(
     items: list[dict],
     *,
@@ -82,6 +123,9 @@ def collect_items_summary(
     labels: dict[str, Counter] = defaultdict(Counter)
     letters: dict[str, Counter] = defaultdict(Counter)
     freeform: dict[str, Counter] = defaultdict(Counter)
+    frames: dict[str, list[int]] = defaultdict(list)
+    steps: dict[str, list[int]] = defaultdict(list)
+    lengths: Counter = Counter()
     constructs: list[str] = []
 
     for item in rows:
@@ -94,6 +138,12 @@ def collect_items_summary(
             constructs.append(construct)
         if status == 'ok':
             scenes_ok[construct].add(scene)
+            n_frames = len(item.get('image_paths') or [])
+            n_steps = _n_steps(item)
+            frames[construct].append(n_frames)
+            if n_steps is not None:
+                steps[construct].append(n_steps)
+            lengths[(construct, n_frames, n_steps)] += 1
             label, letter = _label_and_letter(item)
             if letter:
                 labels[construct][label] += 1
@@ -167,6 +217,30 @@ def collect_items_summary(
                 }
             )
 
+    length_rows = []
+    for construct in constructs:
+        if not frames[construct]:
+            continue
+        bins = Counter(_frame_bin(n) for n in frames[construct])
+        length_rows.append(
+            {
+                'construct': construct,
+                'n_ok': len(frames[construct]),
+                'frames': _spread(frames[construct]),
+                'steps': _spread(steps[construct]),
+                'frame_bins': {
+                    name: bins.get(name, 0)
+                    for name in [_frame_bin(lo) for lo, _ in _FRAME_BINS]
+                },
+            }
+        )
+    length_detail = [
+        {'construct': c, 'n_frames': f, 'n_steps': s, 'count': n}
+        for (c, f, s), n in sorted(
+            lengths.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] if kv[0][2] is not None else -1)
+        )
+    ]
+
     return {
         'kind': 'items',
         'items_dir': str(items_dir) if items_dir is not None else None,
@@ -181,6 +255,8 @@ def collect_items_summary(
         'by_scene': scene_rows,
         'by_construct': construct_rows,
         'labels': label_rows,
+        'lengths': length_rows,
+        'length_detail': length_detail,
     }
 
 
@@ -228,6 +304,29 @@ def format_items_summary(data: dict) -> str:
         lines.append(
             f'{row["construct"]:<32} {int(row["ok"]):>5} {int(row["thin"]):>5} '
             f'{int(row["unsupported"]):>12} {int(row["n_scenes_ok"]):>7}'
+        )
+    lines.append('')
+
+    lines.append('Frames shown and steps spanned (concise ok)')
+    bin_names = [_frame_bin(lo) for lo, _ in _FRAME_BINS]
+    lines.append(
+        f'{"construct":<32} {"n":>6} {"frames min/med/max":>19} {"steps min/med/max":>18}  '
+        + ' '.join(f'{"f" + b:>6}' for b in bin_names)
+    )
+
+    def _mmm(spread: dict) -> str:
+        if spread.get('min') is None:
+            return '-'
+        med = spread['median']
+        med_s = f'{med:g}'
+        return f'{spread["min"]}/{med_s}/{spread["max"]}'
+
+    for row in data.get('lengths') or []:
+        bins = row.get('frame_bins') or {}
+        lines.append(
+            f'{row["construct"]:<32} {int(row["n_ok"]):>6} {_mmm(row["frames"]):>19} '
+            f'{_mmm(row["steps"]):>18}  '
+            + ' '.join(f'{int(bins.get(b, 0)):>6}' for b in bin_names)
         )
     lines.append('')
 
@@ -328,6 +427,16 @@ def write_tables(data: dict, tables_dir: Path) -> list[Path]:
                 }
             )
     written.append(labels_path)
+
+    lengths_path = tables_dir / 'lengths.csv'
+    with lengths_path.open('w', newline='', encoding='utf-8') as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=['construct', 'n_frames', 'n_steps', 'count']
+        )
+        writer.writeheader()
+        for row in data.get('length_detail') or []:
+            writer.writerow(row)
+    written.append(lengths_path)
     return written
 
 

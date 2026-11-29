@@ -162,7 +162,10 @@ python -m cm_benchmark.generation.generate_items \
 items/house_007514/items_house_007514.json
 ```
 
-After generation, summarize question counts (text, JSON, CSV tables) and plot:
+After generation, summarize question counts (text, JSON, CSV tables) and plot. The
+report also gives, per construct, frames shown and steps spanned (first to last shown
+frame) as min/median/max plus frame-count bins; `lengths.csv` has the count for each
+(construct, frames, steps):
 
 ```bash
 python scripts/report_items.py \
