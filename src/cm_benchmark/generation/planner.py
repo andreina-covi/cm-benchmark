@@ -2734,20 +2734,22 @@ def _build_id_frame_steps(
     *,
     also_from: Optional[list[int]] = None,
 ) -> list[int]:
-    """FOV steps from the earliest sighting through the query, in time order."""
+    """FOV steps from the earliest sighting through the query, in time order.
+
+    Repeated poses are dropped (same view again); encode and query are kept.
+    """
     start = int(enc_idx)
     for si in also_from or []:
         if si is not None:
             start = min(start, int(si))
-    return sorted(
-        {
-            int(step['step'])
-            for step in episode.get('steps') or []
-            if step.get('image_path')
-            and is_fov_step(episode, step.get('step'))
-            and start <= int(step['step']) <= int(query_step)
-        }
-    )
+    steps = [
+        int(step['step'])
+        for step in episode.get('steps') or []
+        if step.get('image_path')
+        and is_fov_step(episode, step.get('step'))
+        and start <= int(step['step']) <= int(query_step)
+    ]
+    return _drop_repeated_poses(episode, steps, keep=[enc_idx, query_step])
 
 
 def _id_shown_frames(
@@ -6391,7 +6393,11 @@ def plan_perspective_taking(episode: dict, max_items: int = 2) -> list[PlannedFa
                         ]
                     )
                 else:
-                    shown_steps = _fov_step_indices(episode, win_start, win_end)
+                    shown_steps = _drop_repeated_poses(
+                        episode,
+                        _fov_step_indices(episode, win_start, win_end),
+                        keep=[win_start, win_end, *seen_at],
+                    )
                     if not _pt_frames_continuous(episode, shown_steps):
                         continue
                     tags = {}
