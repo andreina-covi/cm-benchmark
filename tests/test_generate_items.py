@@ -2736,6 +2736,68 @@ def test_generate_items_reads_nav_json_root(folder_episode, tmp_path):
     assert total >= 1
 
 
+@pytest.mark.parametrize('workers', ['1', '2'])
+def test_generate_items_batches_and_resume(folder_episode, tmp_path, monkeypatch, capsys, workers):
+    """Provisional files appear per batch; a rerun reuses scenes and gives the same files."""
+    import json
+
+    from cm_benchmark.generation import generate_items as gi
+
+    nav = tmp_path / 'nav_data'
+    scenes = ('house_000001', 'house_000002', 'house_000003')
+    for scene in scenes:
+        episode = dict(folder_episode)
+        episode['scene'] = scene
+        episode['episode_meta'] = dict(episode.get('episode_meta') or {}, scene_id=scene)
+        dest = nav / scene / f'nav_{scene}.json'
+        dest.parent.mkdir(parents=True)
+        dest.write_text(json.dumps(episode))
+    no_floor = tmp_path / 'no_floor.yaml'
+    no_floor.write_text('visibility:\n  named_min_frame_fraction: 0.0\n')
+    out = tmp_path / 'items'
+    argv = [
+        '--episode_json', str(nav), '--output_path', str(out),
+        '--config', str(no_floor), '--constructs', 'egocentric_encoding',
+        '--workers', workers,
+    ]
+
+    def contents():
+        return {p.name: p.read_bytes() for p in sorted(out.rglob('items_*.json'))}
+
+    # Interrupt after the first two scenes: their item files are already there.
+    real = gi._iter_scene_results
+
+    def interrupted(jobs, n):
+        yield from real(jobs[:2], n)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(gi, '_iter_scene_results', interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            gi.main(argv + ['--batch_size', '1'])
+    assert len(contents()) == 2
+
+    capsys.readouterr()
+    gi.main(argv)
+    assert capsys.readouterr().out.count('reused checkpoint') == 2
+    resumed = contents()
+    assert len(resumed) == 3
+    assert sum(json.loads(v)['n_items'] for v in resumed.values()) > 0
+
+    # An uninterrupted run from scratch gives identical bytes.
+    import shutil
+
+    shutil.rmtree(tmp_path / 'items_checkpoints')
+    shutil.rmtree(out)
+    gi.main(argv + ['--batch_size', '1'])
+    assert 'reused checkpoint' not in capsys.readouterr().out
+    assert contents() == resumed
+
+    # A changed setting invalidates every checkpoint.
+    gi.main(argv + ['--styles', 'concise'])
+    assert 'reused checkpoint' not in capsys.readouterr().out
+
+
 def _write_fake_items(root: Path, scene: str) -> Path:
     dest = root / scene / f'items_{scene}.json'
     dest.parent.mkdir(parents=True, exist_ok=True)

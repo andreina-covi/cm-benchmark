@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import os
 import random
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Optional, Union
+from typing import Iterator, Optional, Union
 
 from cm_benchmark.generation.config import NO_CAP, load_generation_config
 from cm_benchmark.generation.episode_io import (
@@ -24,6 +27,7 @@ from cm_benchmark.generation.geometry import (
 )
 from cm_benchmark.generation.pipeline import ALL_CONSTRUCTS, generate_items_for_episode
 from cm_benchmark.generation.planner import validate_delay_window
+from cm_benchmark.generator.visibility_filters import resolve_visibility_model_path
 
 
 def _dedupe_items(items: list[dict]) -> list[dict]:
@@ -264,20 +268,101 @@ def _report(scene_name: str, items: list[dict], path: Path) -> None:
     )
 
 
-def _scene_job(job) -> tuple[str, list[dict], dict[str, int]]:
-    """One scene in a worker process: ``(scene, items, straddle drops)``."""
-    args, source, constructs, styles = job
-    reset_straddle_drop_counts()
-    scene_name = scene_id_from_nav_json(source)
-    episode = load_episode(episode_json=source)
-    items = _generate_one(
-        args,
-        episode,
-        constructs,
-        styles,
-        marked_root=args.output_path / scene_name / 'marked',
+def _run_key(args, cfg, constructs, styles) -> str:
+    """Hash of everything but the scene file that changes a scene's candidates."""
+    digest = hashlib.sha256()
+    digest.update(
+        json.dumps(
+            [
+                cfg.content_hash(),
+                constructs,
+                styles,
+                bool(args.paraphrase),
+                str(args.output_path),
+            ]
+        ).encode('utf-8')
     )
-    return scene_name, items, straddle_drop_counts()
+    model = resolve_visibility_model_path(args.visibility_model_path)
+    if model is not None:
+        digest.update(Path(model).read_bytes())
+    package = Path(__file__).resolve().parents[1]
+    for path in sorted(package.rglob('*.py')):
+        digest.update(str(path.relative_to(package)).encode('utf-8'))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _checkpoint_root(output_path: Path) -> Path:
+    """Sibling of the items root, so checkpoints are never read as items."""
+    output_path = Path(output_path)
+    return output_path.with_name(f'{output_path.name}_checkpoints')
+
+
+def _load_checkpoint(path: Path, key: str, marked_root: Path) -> Optional[dict]:
+    """Saved scene candidates, or None when missing, stale or without marked frames."""
+    try:
+        saved = json.loads(path.read_text())
+        if saved['key'] != key:
+            return None
+        for item in saved['items']:
+            for frame in item.get('image_paths') or []:
+                if Path(frame).is_relative_to(marked_root) and not Path(frame).is_file():
+                    return None
+        saved['drops'].items()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return saved
+
+
+def _scene_job(job) -> tuple[str, list[dict], dict[str, int], bool]:
+    """One scene: ``(scene, items, straddle drops, reused)``.
+
+    Candidates are saved before balancing, so a rerun with the same inputs
+    reuses them. Fresh and reused items both pass through JSON.
+    """
+    args, source, constructs, styles = job
+    scene_name = scene_id_from_nav_json(source)
+    marked_root = args.output_path / scene_name / 'marked'
+    stat = Path(source).stat()
+    key = f'{args._run_key}:{source}:{stat.st_size}:{stat.st_mtime_ns}'
+    path = _checkpoint_root(args.output_path) / f'{scene_name}.json'
+    saved = _load_checkpoint(path, key, marked_root)
+    if saved is not None:
+        return scene_name, saved['items'], saved['drops'], True
+    reset_straddle_drop_counts()
+    episode = load_episode(episode_json=source)
+    items = _generate_one(args, episode, constructs, styles, marked_root=marked_root)
+    blob = json.dumps(
+        {'key': key, 'drops': straddle_drop_counts(), 'items': items}, default=str
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(blob)
+    os.replace(tmp, path)
+    saved = json.loads(blob)
+    return scene_name, saved['items'], saved['drops'], False
+
+
+def _iter_scene_results(jobs: list, workers: int) -> Iterator[tuple]:
+    """Yield ``(source, result, error)`` in scene order."""
+    if workers > 1:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = [(job[1], pool.submit(_scene_job, job)) for job in jobs]
+            for source, future in futures:
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    yield source, None, exc
+                else:
+                    yield source, result, None
+        return
+    for job in jobs:
+        try:
+            result = _scene_job(job)
+        except Exception as exc:
+            yield job[1], None, exc
+        else:
+            yield job[1], result, None
 
 
 def _report_straddle_drops(drops: Optional[dict[str, int]] = None) -> None:
@@ -404,7 +489,18 @@ def main(argv: Optional[list[str]] = None) -> None:
             'analysis/dt_tune/ paths; falls back to static thresholds if none found.'
         ),
     )
+    parser.add_argument(
+        '--batch_size',
+        type=int,
+        default=25,
+        help=(
+            'Write provisional item files every N scenes. The final files, balanced '
+            'over all scenes, replace them at the end and do not depend on N.'
+        ),
+    )
     args = parser.parse_args(argv)
+    if args.batch_size < 1:
+        parser.error('--batch_size must be positive')
     if args.frame_budgets is not None and min(args.frame_budgets) < 1:
         parser.error('--frame_budgets must be positive')
     if args.episode_json is None and not (args.db_path and args.episode_id):
@@ -462,32 +558,31 @@ def main(argv: Optional[list[str]] = None) -> None:
         _report_straddle_drops()
         return
 
+    args._run_key = _run_key(args, cfg, constructs, styles)
     sources = list_nav_episode_jsons(args.episode_json)
     failures = []
     gathered: list[tuple[str, list[dict]]] = []
     drops: Counter = Counter()
     jobs = [(args, source, constructs, styles) for source in sources]
-    if args.workers > 1:
-        with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            futures = [(job[1], pool.submit(_scene_job, job)) for job in jobs]
-            results = []
-            for source, future in futures:
-                try:
-                    results.append(future.result())
-                except Exception as exc:
-                    print(f'Failed {source}: {exc}')
-                    failures.append((source, exc))
-    else:
-        results = []
-        for job in jobs:
-            try:
-                results.append(_scene_job(job))
-            except Exception as exc:
-                print(f'Failed {job[1]}: {exc}')
-                failures.append((job[1], exc))
-    for scene_name, items, scene_drops in results:
-        gathered.append((scene_name, items))
-        drops.update(scene_drops)
+    for n_done, (source, result, exc) in enumerate(
+        _iter_scene_results(jobs, args.workers), start=1
+    ):
+        if exc is not None:
+            print(f'Failed {source}: {exc}', flush=True)
+            failures.append((source, exc))
+        else:
+            scene_name, items, scene_drops, reused = result
+            gathered.append((scene_name, items))
+            drops.update(scene_drops)
+            state = 'reused checkpoint' if reused else 'generated'
+            print(f'[{n_done}/{len(jobs)}] {scene_name}: {state}', flush=True)
+        if n_done % args.batch_size == 0 and n_done < len(jobs):
+            for scene_name, items in _balance_generated(gathered, cfg):
+                write_items(items, items_output_file(args.output_path, scene_name))
+            print(
+                f'Batch written: {len(gathered)} scene(s) so far (provisional until the end)',
+                flush=True,
+            )
     built = []
     for scene_name, items in _balance_generated(gathered, cfg):
         path = write_items(items, items_output_file(args.output_path, scene_name))

@@ -190,8 +190,11 @@ Optional flags:
 | `--su_min_delay`, `--su_max_delay` | override the `spatial_updating` delays |
 | `--styles concise,verbose` | question styles to write (default both) |
 | `--workers N` | scenes generated in parallel processes; the output is the same as with 1 |
+| `--batch_size N` | provisional item files are written every N scenes (default 25); the final files replace them and do not depend on N |
 | `--visibility_model_path FILE` | DecisionTree bundle applied to every scene |
 | `--paraphrase` | optional LLM rewording of the question text only; off by default |
+
+Each finished scene is saved, before balancing, to `<output_path>_checkpoints/<scene>.json`. After an interruption, run the same command again: scenes with a valid checkpoint are reused. A checkpoint is ignored when the config, constructs, styles, output path, visibility model, episode JSON or `src/cm_benchmark` code changed, or when its marked frames are gone. Item files are final only after `Built items for N scene(s)` is printed. Do not run two jobs on one `--output_path`.
 
 A single scene database is `--db_path episodes/house_XXXXXX/episodes.db` plus `--episode_id`.
 
