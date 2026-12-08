@@ -12,7 +12,7 @@ import json
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Optional, Sequence
 
@@ -301,6 +301,15 @@ class EpisodeGtConfig:
 
 
 @dataclass(frozen=True)
+class DifficultyRule:
+    """One construct's tier rule: the stored item factor (yaml ``field``) and its two bin edges."""
+
+    factor: str
+    edges: tuple[float, float]
+    template: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class ReviewConfig:
     """Human review package sampling and route-builder display."""
 
@@ -329,6 +338,7 @@ class GenerationConfig:
     class4: Class4Config
     episode_gt: EpisodeGtConfig
     review: ReviewConfig
+    difficulty: Mapping[str, DifficultyRule] = field(default_factory=dict)
     source_path: Optional[str] = None
 
     def content_hash(self) -> str:
@@ -410,6 +420,18 @@ def _floors(raw: Mapping[str, Any], *, extra: bool = False) -> VisibilityFloors:
         kwargs['min_occupancy_ratio'] = raw.get('min_occupancy_ratio')
         kwargs['max_obj_distance'] = raw.get('max_obj_distance')
     return VisibilityFloors(**kwargs)
+
+
+def _difficulty_rule(construct: str, raw: Mapping[str, Any]) -> DifficultyRule:
+    edges = tuple(float(e) for e in raw['edges'])
+    if len(edges) != 2 or edges[0] > edges[1]:
+        raise ValueError(f'difficulty.{construct}.edges must be two ascending numbers')
+    template = raw.get('template')
+    return DifficultyRule(
+        factor=str(raw['field']),
+        edges=(edges[0], edges[1]),
+        template=None if template is None else str(template),
+    )
 
 
 def _proximity(raw: Mapping[str, Any]) -> ProximitySetting:
@@ -606,6 +628,10 @@ def generation_config_from_mapping(
                 agent_move_m=c4['fallback'].get('agent_move_m'),
             ),
         ),
+        difficulty={
+            str(construct): _difficulty_rule(str(construct), rule)
+            for construct, rule in (raw.get('difficulty') or {}).items()
+        },
         review=ReviewConfig(
             class4_per_reviewer=int(rev.get('class4_per_reviewer', 5)),
             model_only_templates=tuple(str(t) for t in rev.get('model_only_templates') or ()),

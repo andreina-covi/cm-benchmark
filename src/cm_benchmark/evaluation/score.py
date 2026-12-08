@@ -344,6 +344,32 @@ def rotation_metrics(
     return out
 
 
+def tier_metrics(items: list[dict[str, Any]], choices: dict[str, Optional[str]]) -> dict:
+    """Accuracy by difficulty tier (easy / medium / hard), per construct.
+
+    The tier is the item's stored ``difficulty_tier``, or for items generated
+    before that field, the tier computed from the context with the current
+    ``difficulty`` rules. Items with no tier (no rule for the construct or
+    template) are left out.
+    """
+    from cm_benchmark.generation.difficulty import TIERS, item_difficulty_tier
+
+    table: dict[str, dict[str, list[int]]] = {}
+    for it in items:
+        if it.get('item_id') not in choices:
+            continue
+        tier = item_difficulty_tier(it)
+        if tier is None:
+            continue
+        cell = table.setdefault(str(it.get('construct')), {}).setdefault(tier, [0, 0])
+        cell[0] += int(score_mcq(it, choices[it['item_id']])['correct'])
+        cell[1] += 1
+    return {
+        construct: {t: _acc_row(*by_tier[t]) for t in TIERS if t in by_tier}
+        for construct, by_tier in sorted(table.items())
+    }
+
+
 HEADING_ROTATION_BIN_EDGES_DEG = (360.0, 540.0)
 FRAMES_SHOWN_BIN_EDGES = (8, 16, 24)
 

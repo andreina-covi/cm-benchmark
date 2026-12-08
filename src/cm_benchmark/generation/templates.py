@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import random
 from pathlib import Path
 from typing import Optional
 
 from cm_benchmark.generation.config import get_generation_config
+from cm_benchmark.generation.difficulty import difficulty_tier
 from cm_benchmark.generation.disambiguation import draw_marked_frames
 from cm_benchmark.generation.constructs import (
     OPPOSITE,
@@ -828,6 +830,8 @@ def fact_to_items(
     items: list[CandidateItem] = []
     ids = [_stable_item_id(base_id, fact, style) for style in styles]
 
+    context = _item_context(episode, fact)
+    tier = difficulty_tier(fact.construct, context)
     for i, style in enumerate(styles):
         paired = ids[1 - i] if len(ids) == 2 else None
         image_paths = _image_paths_for_item(episode, fact, ids[i], marked_root)
@@ -852,8 +856,9 @@ def fact_to_items(
             paired_item_id=paired,
             displacement_event=fact.displacement_event,
             difficulty=extra.get('k', extra.get('disparity_bin', extra.get('n_route_steps'))),
+            difficulty_tier=tier,
             image_roles=infer_image_roles(fact) or None,
-            context=_item_context(episode, fact),
+            context=copy.deepcopy(context),
             disambiguation=extra.get('disambiguation') or 'none',
             disambiguation_landmark=extra.get('disambiguation_landmark'),
             marks=dict(extra.get('marks') or {}),

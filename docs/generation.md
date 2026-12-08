@@ -281,6 +281,26 @@ Perspective taking shows the one frame where A, B, and C are all visible.
 Invisible displacement shows the walk from the earlier of the object encode
 and a clear destination sighting through the query.
 
+**Difficulty tier.** Every item stores `difficulty_tier` (`easy` / `medium` /
+`hard`, or null when its construct or template has no rule). Each construct has
+one factor, already in the item `context`, binned by `difficulty` in
+`configs/generation.yaml`: value below the first edge is easy, up to the second
+edge (inclusive) medium, above it hard, the same rule as the rotation groups in
+`score.rotation_metrics`.
+
+| Construct | Factor | Easy / medium / hard |
+|---|---|---|
+| egocentric_encoding | `n_frames_shown` | 1 / 2–8 / >8 |
+| spatial_working_memory (heading change only) | `total_rotation_deg` | <360 / 360–540 / >540 |
+| invisible_displacement, spatial_updating | `rotation_since_last_seen` | <180 / 180–360 / >360 |
+| perspective_taking | `disparity_bin` | 0–1 / 2 / 3 |
+| route_knowledge (multiple choice) | `total_turns` | 2 / 3 / 4 |
+
+The tier does not change which items are generated; evaluation splits are drawn
+per (construct, tier). `cm_benchmark.generation.difficulty.item_difficulty_tier`
+computes it for items generated before the field existed, and
+`score.tier_metrics` reports accuracy per construct and tier.
+
 ---
 
 ## Human review package

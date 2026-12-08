@@ -62,6 +62,8 @@ class CandidateItem:
     question_style: str = 'concise'  # concise | verbose
     paired_item_id: Optional[str] = None
     difficulty: Optional[int] = None
+    # easy / medium / hard from the construct's factor (configs/generation.yaml difficulty).
+    difficulty_tier: Optional[str] = None
     agent_trajectory: Optional[list[dict]] = None
     agent_actions: Optional[list] = None
     displacement_event: Optional[dict] = None

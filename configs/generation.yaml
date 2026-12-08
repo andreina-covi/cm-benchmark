@@ -367,6 +367,33 @@ class4:
     agent_rotation_deg: 45.0  # derived: unused when the export supplies rotation
     agent_move_m: null  # derived: unused; falls back to grid_size
 
+# Difficulty tiers (easy / medium / hard), stored on every item as `difficulty_tier`.
+# One stored item factor per construct, fixed before evaluation (never fitted to
+# model accuracy). Binned like score.rotation_bin: value < edges[0] easy,
+# edges[0] <= value <= edges[1] medium, value > edges[1] hard. `template` limits a
+# rule to one template_mode; items no rule covers get no tier. Evaluation splits
+# stratify by (construct, tier); the tier does not change which items are generated.
+difficulty:
+  egocentric_encoding:
+    field: n_frames_shown
+    edges: [2, 8]  # none found; 1 frame (single_frame) / 2-8 / more than 8 frames to scan back through
+  spatial_working_memory:
+    template: heading_change
+    field: total_rotation_deg
+    edges: [360, 540]  # none found; same groups as score.swm_metrics (<360 / 360-540 / >540)
+  invisible_displacement:
+    field: rotation_since_last_seen
+    edges: [180, 360]  # none found; same groups as score.rotation_metrics (<180 / 180-360 / >360)
+  spatial_updating:
+    field: rotation_since_last_seen
+    edges: [180, 360]  # none found; same groups as score.rotation_metrics
+  perspective_taking:
+    field: disparity_bin
+    edges: [2, 2]  # literature: Hegarty & Waller 2004, error grows with disparity; bins 0-1 (<90 deg) / 2 (90-135) / 3 (>135)
+  route_knowledge:
+    field: total_turns
+    edges: [3, 3]  # none found; 2 / 3 / 4 labelled turns (class4.mc.min_turns..max_turns)
+
 # Human review package. Sampling / UI only — does not change item generation.
 review:
   # Override per run with: python scripts/build_review_package.py --class4-per-reviewer N
