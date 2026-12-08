@@ -160,6 +160,7 @@ class SpatialUpdatingConfig:
     min_pos_change_m: float
     min_heading_change_deg: float
     object_static_eps_m: float
+    homing_min_displacement_m: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -525,6 +526,9 @@ def generation_config_from_mapping(
             min_pos_change_m=float(raw['spatial_updating']['min_pos_change_m']),
             min_heading_change_deg=float(raw['spatial_updating']['min_heading_change_deg']),
             object_static_eps_m=float(raw['spatial_updating']['object_static_eps_m']),
+            homing_min_displacement_m=float(
+                raw['spatial_updating'].get('homing_min_displacement_m', 1.0)
+            ),
         ),
         motion=MotionConfig(position_eps_m=float(raw['motion']['position_eps_m'])),
         invisible_displacement=InvisibleDisplacementConfig(

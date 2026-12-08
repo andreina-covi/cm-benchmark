@@ -126,6 +126,12 @@ spatial_updating:
   min_pos_change_m: 0.1  # none found (05535fa)
   min_heading_change_deg: 5.0  # none found (05535fa)
   object_static_eps_m: 0.05  # none found (05535fa)
+  # Pointing back to the start (template_mode homing): "Where is the spot where you
+  # stood in frame i, relative to you in the last frame?" The span needs
+  # spatial_working_memory.heading_min_turn_events turn events and frames i and n
+  # share no clearly seen object (as for heading change); the start spot must be at
+  # least this far (XZ) from the last position, so a small step does not decide it.
+  homing_min_displacement_m: 1.0  # literature: ObjectNav / GOAT success distance 1.0 m ("at" a place); same as class4.goal_success_m
 
 motion:
   position_eps_m: 0.001  # derived: float noise, far below the 0.20 m step

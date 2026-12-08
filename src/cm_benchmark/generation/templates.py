@@ -652,6 +652,14 @@ def infer_image_roles(fact: PlannedFact) -> list[str]:
             + [f'navigation · frame {i}' for i in range(1, n - 1)]
             + ['query · now']
         )
+    if c == 'spatial_updating' and extra.get('template_mode') == 'homing':
+        if n == 1:
+            return ['start/query · position']
+        return (
+            ['start · the spot to point back to']
+            + [f'navigation · frame {i}' for i in range(1, n - 1)]
+            + ['query · now']
+        )
     if c == 'egocentric_encoding' and not _in_sequence(fact):
         return [f'current view · find {ot}']
     if c == 'allocentric_encoding':

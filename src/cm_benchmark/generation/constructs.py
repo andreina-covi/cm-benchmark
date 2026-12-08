@@ -106,12 +106,22 @@ CONSTRUCT_TEMPLATES = {
             ),
         ],
     },
-    'spatial_updating': [
-        (
-            'The {object_type}{disambiguator} is in view in frame {enc_frame}. '
-            'Where is it relative to you in the last frame (frame {last_frame})?'
-        ),
-    ],
+    'spatial_updating': {
+        # First mode is the default (object items carry no template_mode).
+        'object_bearing': [
+            (
+                'The {object_type}{disambiguator} is in view in frame {enc_frame}. '
+                'Where is it relative to you in the last frame (frame {last_frame})?'
+            ),
+        ],
+        # Path integration: no object marks the spot (invariant 4: frames only).
+        'homing': [
+            (
+                'Where is the spot where you stood in frame {enc_frame}, relative to '
+                'you in the last frame (frame {last_frame})?'
+            ),
+        ],
+    },
     'perspective_taking': [
         'Imagine standing next to the {A}, facing the {B}. From that position, where is the {C}?',
     ],

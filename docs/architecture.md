@@ -298,6 +298,16 @@ ordinary steps here. The gates, in the order `id_placement_funnel` counts them:
 8. `_referring_disambiguator` at the encoding step; repeated (object, encode, answer) triples are dropped;
 9. frames = `_images_between(encode, query)` — every FOV frame in that window, in time order. A turn in place is kept, because the question counts that step. As for SWM: `_fits_whole`, never sampled, repeated poses dropped.
 
+Pointing back to the start (`_plan_homing`, template mode `homing`) — "Where is the spot where you stood in frame i, relative to you in the last frame (frame n)?" No object marks the spot, so the answer needs path integration over every shown frame:
+
+1. for each last frame n, earlier FOV frames i in reverse (`_fits_whole`, `--su_*_delay`);
+2. the span needs `spatial_working_memory.heading_min_turn_events` turn events (`heading_turn_events`, as for heading change), so a straight walk back is never enough;
+3. the frame-i position is at least `spatial_updating.homing_min_displacement_m` from the frame-n position (`displacement_m`);
+4. gold = `ego_label_from_world_pose` of the frame-i position from the frame-n pose; its bearing must be near-cardinal (`near_cardinal`) and clear of the label margin; stored `axis_offset_deg`;
+5. frames i and n share no clearly seen object (the answer cannot come from matching the two views);
+6. distractors: `rotation_ignored` (the same spot with the frame-i heading, as if no turn happened), `mirrored` (left↔right), `straight_back` ("behind you");
+7. per last frame, the shortest span per (answer, difficulty tier) is a candidate; candidates are drawn round-robin over those groups, rarest first, each frame used once as i and once as n. `rotation_since_last_seen` = total turning over the span, so the usual spatial-updating tier applies.
+
 ### perspective_taking (class 3) — "Imagine standing next to A, facing B. Where is C?"
 
 1. `select_landmark_candidates` (category-unique, `top_n_per_region=4`, `max_total=18`) ← `_distinguishable_landmark_candidates` (salience ranking); A must also be a floor-standing landmark (`_salient_floor_landmark_ids`, SPOC `salient_landmarks`);

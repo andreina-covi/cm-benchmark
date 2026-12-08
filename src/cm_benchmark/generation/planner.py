@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 import networkx as nx
 
 from cm_benchmark.generation.config import get_generation_config, legacy_constant
+from cm_benchmark.generation.difficulty import difficulty_tier
 from cm_benchmark.generation.disambiguation import (
     _aabb_minmax,
     active_margin_m,
@@ -4083,7 +4084,146 @@ def plan_spatial_updating(
                     },
                 )
             )
-    return _spread_by_delay(out, _cfg().spatial_updating.delay_steps)[:max_items]
+    objects = _spread_by_delay(out, _cfg().spatial_updating.delay_steps)[:max_items]
+    return objects + _plan_homing(episode, max_items, min_delay=min_delay, max_delay=max_delay)
+
+
+_HOMING_MIRROR = {'to your left': 'to your right', 'to your right': 'to your left'}
+
+
+def _plan_homing(
+    episode: dict,
+    max_items: int,
+    *,
+    min_delay: int = 2,
+    max_delay: Optional[int] = None,
+) -> list[PlannedFact]:
+    """Spatial updating, pointing back to the start (``template_mode`` homing).
+
+    "Where is the spot where you stood in frame i, relative to you in the last
+    frame?" The answer is the ego label of the agent's frame-i position from its
+    frame-n pose (path integration: no object marks the spot). Every non-repeated
+    frame from i to n is shown, the span has at least
+    ``spatial_working_memory.heading_min_turn_events`` turn events, frames i and n
+    share no clearly seen object, the spot is at least
+    ``spatial_updating.homing_min_displacement_m`` away, and its bearing is
+    near-cardinal and clear of the label margin. For each last frame the shortest
+    span per (answer, difficulty tier) is a candidate, so long spans reach the hard
+    tier; candidates are drawn round-robin over those groups, rarest first, each
+    frame used once as i and once as n.
+    """
+    if max_items <= 0:
+        return []
+    swm = _cfg().spatial_working_memory
+    min_disp = float(_cfg().spatial_updating.homing_min_displacement_m)
+    fov = sorted(
+        int(st['step'])
+        for st in episode.get('steps') or []
+        if st.get('image_path') and is_fov_step(episode, st['step'])
+    )
+    cands: list[PlannedFact] = []
+    for qi, n in enumerate(fov):
+        pos_n, rot_n = agent_pose_at_step(episode, n)
+        if pos_n is None or rot_n is None:
+            continue
+        seen_n = set((step_by_index(episode, n) or {}).get('visible_objects') or {})
+        best: dict[tuple, PlannedFact] = {}
+        for i in reversed(fov[:qi]):
+            k = n - i
+            if max_delay is not None and k > max_delay:
+                break
+            if not _fits_whole(episode, i, n):
+                break
+            if k < min_delay:
+                continue
+            rows = _heading_rows(episode, i, n)
+            _net, total, events = heading_turn_events(rows)
+            if len(events) < int(swm.heading_min_turn_events):
+                continue
+            disp = _displacement_m(rows)
+            if disp is None or disp < min_disp:
+                continue
+            pos_i, rot_i = agent_pose_at_step(episode, i)
+            if pos_i is None or rot_i is None:
+                continue
+            bearing = ego_bearing_deg(pos_n, rot_n, pos_i)
+            if not near_cardinal(bearing):
+                continue
+            label = ego_label_from_world_pose(pos_n, rot_n, pos_i, episode)
+            if label not in EGO_DIRECTION_OPTIONS:
+                continue
+            tier = difficulty_tier(
+                'spatial_updating', {'rotation_since_last_seen': round(total, 1)}
+            )
+            if (label, tier) in best:
+                continue
+            if seen_n & set((step_by_index(episode, i) or {}).get('visible_objects') or {}):
+                continue
+            # Distractors: turns ignored (bearing with the frame-i heading),
+            # left/right mirrored, and "behind you" (the start is where you came from).
+            ignored = ego_label_from_world_pose(pos_n, rot_i, pos_i, episode)
+            pool = [label]
+            seeds: list[str] = []
+            for tag, lab in (
+                ('rotation_ignored', ignored),
+                ('mirrored', _HOMING_MIRROR.get(label)),
+                ('straight_back', 'behind you'),
+            ):
+                if lab in EGO_DIRECTION_OPTIONS and lab not in pool:
+                    pool.append(lab)
+                    seeds.append(_mode_seed(tag, lab))
+            for lab in EGO_DIRECTION_OPTIONS:
+                if len(pool) >= _n_options():
+                    break
+                if lab not in pool:
+                    pool.append(lab)
+            best[(label, tier)] = PlannedFact(
+                construct='spatial_updating',
+                status='ok',
+                query_step=n,
+                encoding_step=i,
+                queried_object_id=None,
+                answer_label=label,
+                answer_source=[
+                    f'agent_trajectory[{i}].position (start spot)',
+                    f'agent_trajectory[{n}] (final pose; equal-wedge bearing)',
+                ],
+                image_paths=_images_between(episode, i, n),
+                options_pool=pool,
+                distractor_seeds=seeds,
+                extra={
+                    'template_mode': 'homing',
+                    'frame_of_reference': 'egocentric',
+                    'k': k,
+                    'axis_offset_deg': round(off_axis_deg(bearing), 1),
+                    'rotation_since_last_seen': round(total, 1),
+                    'total_rotation_deg': round(total, 1),
+                    'n_turn_events': len(events),
+                    'displacement_m': disp,
+                },
+            )
+        cands.extend(best.values())
+    groups: dict[tuple, list[PlannedFact]] = {}
+    for f in cands:
+        tier = difficulty_tier('spatial_updating', f.extra)
+        groups.setdefault((f.answer_label, str(tier)), []).append(f)
+    out: list[PlannedFact] = []
+    used_i: set[int] = set()
+    used_n: set[int] = set()
+    while len(out) < max_items and any(groups.values()):
+        for key in sorted(groups, key=lambda g: (len(groups[g]), g)):
+            if len(out) >= max_items:
+                break
+            bucket = groups[key]
+            while bucket:
+                f = bucket.pop(0)
+                if f.encoding_step in used_i or f.query_step in used_n:
+                    continue
+                out.append(f)
+                used_i.add(int(f.encoding_step))
+                used_n.add(int(f.query_step))
+                break
+    return out
 
 
 def plan_allocentric_encoding(episode: dict, max_items: int = 1) -> list[PlannedFact]:

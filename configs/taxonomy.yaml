@@ -207,11 +207,16 @@ class_3:
       required_temporal_fields: [agent_trajectory, agent_actions, object_state_track]
       question_template: >-
         The {object_type} is in view in frame {enc_frame}. Where is it relative to you in the last frame (frame {last_frame})?
+        / Where is the spot where you stood in frame {enc_frame}, relative to you in the last frame (frame {last_frame})? (homing)
       ground_truth_method: >
         Confirm a real pose change (position or heading) between encode and
         query — not action count alone. Object stays put (object_state_track).
         Answer is the object's bearing at the new pose.
-      distractor_pattern: [pre_move_bearing, opposite_turn_bearing, over_rotation_bearing]
+        Homing (pointing back to the start, path integration): the queried place is the
+        agent's own frame-i position, which no object marks; at least two turn events
+        and at least spatial_updating.homing_min_displacement_m between the two
+        positions; answer is that position's bearing at the final pose.
+      distractor_pattern: [pre_move_bearing, opposite_turn_bearing, over_rotation_bearing, rotation_ignored, mirrored, straight_back]
       discriminators:
         - object position unchanged (only the agent moves)
         - net pose change between encode and query — action count is not enough
