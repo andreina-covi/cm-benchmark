@@ -252,7 +252,7 @@ scene’s typical geo/eucl (capped at 1.1 for route, 1.05 for survey); emit the
 hardest surviving pairs. Route also requires real turns. Constants: `planner.py`.
 
 Frames, all multi-frame constructs: one frame list per budget in
-`frames.budgets` (default 16, 24, 32; `--frame_budgets` overrides for one run).
+`frames.budgets` (default 16, 32, 64, 128; `--frame_budgets` overrides for one run).
 A frame whose agent pose (position, heading, pitch) repeats the previous kept
 frame, as after a failed move or turn, is dropped first. A span that fits a
 budget is shown whole. SWM, SU and in-sequence EE are never sampled: their question counts the

@@ -93,7 +93,7 @@ budget:
 
 spatial_working_memory:
   min_delay: 2  # none found
-  max_delay: null  # derived cap: (max(frames.budgets) - 1) * frames.max_gap_steps (155); a longer span fits no budget
+  max_delay: null  # derived cap: (max(frames.budgets) - 1) * frames.max_gap_steps (635); a longer span fits no budget
   delay_steps: [2, 5, 10, 20]  # none found; sample k from this set when the episode has it
   count_divisor: 3  # none found (5c7eb3c; max(1, max_items // divisor))
   count_min_instances: 2  # derived: n=1 has no memory load
@@ -121,7 +121,7 @@ spatial_working_memory:
 
 spatial_updating:
   min_delay: 2  # none found
-  max_delay: null  # derived cap: (max(frames.budgets) - 1) * frames.max_gap_steps (155); a longer span fits no budget
+  max_delay: null  # derived cap: (max(frames.budgets) - 1) * frames.max_gap_steps (635); a longer span fits no budget
   delay_steps: [2, 5, 10, 20]  # none found; sample k from this set when the episode has it
   min_pos_change_m: 0.1  # none found (05535fa)
   min_heading_change_deg: 5.0  # none found (05535fa)
@@ -215,9 +215,9 @@ perspective_taking:
   # Multi-frame window: at most this many consecutive frames (no step skipped); a
   # triple whose A, B and C cannot be covered within it is dropped. Among windows
   # that fit, one with a frame showing two of A/B/C together is preferred
-  # (`abc_pair_together`), then the shortest. 32 = the largest frames.budgets (user
+  # (`abc_pair_together`), then the shortest. 32 = the largest budget when this was set (user
   # decision 2026-11-20, after trying 8: 39 items vs 63).
-  max_window_frames: 32  # derived: max(frames.budgets); user decision 2026-11-20
+  max_window_frames: 32  # user decision 2026-11-20 (then max(frames.budgets)); kept at 32 when budgets grew to 128, since longer PT walks confused reviewers
 
 naming:
   # Display names in questions. Keys are the exported obj-type (Obja prefix
@@ -320,7 +320,10 @@ frames:
   # budget. Required frames (encode, query, turns, class-4 sightings/path covers)
   # are always kept; the rest fill the gaps evenly. Change the list to evaluate
   # larger or smaller VLMs.
-  budgets: [16, 24, 32]  # literature: VSI-Bench / MMSI-Bench evaluate the same question at a per-model frame count
+  # 64 and 128 (user decision 2026-12-08) let spans run longer, so more items reach the
+  # hard difficulty tiers (more turning, more turn events); doubling steps give an
+  # accuracy-vs-frames curve. A 396x224 frame is about 120 tokens on Claude.
+  budgets: [16, 32, 64, 128]  # literature: VSI-Bench / MMSI-Bench evaluate the same question at a per-model frame count
   max_gap_steps: 5  # none found; class 4 only (SWM/SU are never sampled): max pool frames between consecutive shown frames, after repeated-pose frames are dropped; a budget that cannot meet it is not offered
 
 class4:

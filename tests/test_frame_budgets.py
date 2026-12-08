@@ -18,7 +18,7 @@ def test_span_between_budgets_is_sampled_for_the_small_budget_only():
     lists = _budget_frame_lists(range(20), [0, 19])
     assert len(lists) == 2
     (small, small_budgets), (full, full_budgets) = lists
-    assert small_budgets == [16] and full_budgets == [24, 32]
+    assert small_budgets == [16] and full_budgets == [32, 64, 128]
     assert len(small) == 16 and small[0] == 0 and small[-1] == 19
     max_gap = get_generation_config().frames.max_gap_steps
     assert all(b - a <= max_gap for a, b in zip(small, small[1:]))
@@ -31,8 +31,8 @@ def test_required_frames_are_kept_in_every_list():
 
 
 def test_span_too_long_for_the_gap_rule_offers_no_budget():
-    # 200 steps with at most 5 between shown frames needs ~40 frames > 32.
-    assert _budget_frame_lists(range(200), [0, 199]) == []
+    # 700 steps with at most 5 between shown frames needs ~140 frames > 128.
+    assert _budget_frame_lists(range(700), [0, 699]) == []
 
 
 def _fact(**extra):
@@ -117,8 +117,8 @@ def test_repeated_pose_frames_are_dropped_but_kept_steps_stay():
 
 def test_unsampled_pool_is_offered_only_at_budgets_that_hold_it_whole():
     lists = _budget_frame_lists(range(20), [0, 19], sample=False)
-    assert lists == [(list(range(20)), [24, 32])]
-    assert _budget_frame_lists(range(40), [0, 39], sample=False) == []
+    assert lists == [(list(range(20)), [32, 64, 128])]
+    assert _budget_frame_lists(range(140), [0, 139], sample=False) == []
 
 
 def test_gap_rule_counts_pool_frames_not_steps():
@@ -145,5 +145,5 @@ def test_spatial_working_memory_frames_are_never_sampled():
         extra={'shown_frame_steps': list(range(20))},
     )
     variants = _frame_variants_for_fact(ep, fact)
-    assert [v['budgets'] for v in variants] == [[24, 32]]
+    assert [v['budgets'] for v in variants] == [[32, 64, 128]]
     assert variants[0]['shown_frame_steps'] == list(range(20))

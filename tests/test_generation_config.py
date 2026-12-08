@@ -119,7 +119,7 @@ def test_ablation_overlay_merges_onto_default():
 
 def test_frame_budgets_override_leaves_the_yaml_default():
     cfg = load_generation_config()
-    assert cfg.frames.budgets == (16, 24, 32)
+    assert cfg.frames.budgets == (16, 32, 64, 128)
     assert cfg.with_overrides().frames.budgets == cfg.frames.budgets
     changed = cfg.with_overrides(frame_budgets=[32, 8, 8])
     assert changed.frames.budgets == (8, 32)
