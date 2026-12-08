@@ -88,6 +88,8 @@ from cm_benchmark.generation.nav_graph import (
     xz_reaches_goal,
 )
 from cm_benchmark.generation.route_mc import (
+    FLIP,
+    TURN_SIGN,
     consensus_pick,
     point_box_gap_xz,
     route_distractors,
@@ -4422,6 +4424,25 @@ def _route_options(route_steps: dict, key: str) -> Optional[dict]:
     }
 
 
+def _return_start_turn(actions: Sequence[str], rotation_deg: float, labels_deg) -> Optional[str]:
+    """First turn of the return route: from the end heading onto the last leg reversed.
+
+    The end heading is the last leg's heading plus any turns after the last move,
+    so the turn back is 180 degrees minus those turns. None unless it has an exact
+    label (``straight`` only when it is exactly 0).
+    """
+    acts = list(actions)
+    moves = [i for i, a in enumerate(acts) if a not in TURN_SIGN]
+    if not moves:
+        return None
+    trailing = sum(TURN_SIGN[a] for a in acts[moves[-1] + 1 :] if a in TURN_SIGN) * float(rotation_deg)
+    need = _wrap180(180.0 - trailing)
+    label = turn_label(need, labels_deg)
+    if label == 'straight' and abs(need) > 1e-6:
+        return None
+    return label
+
+
 def _class4_route_mc(
     episode: dict,
     graph,
@@ -4431,8 +4452,15 @@ def _class4_route_mc(
     source_id: str,
     goal_id: str,
     key: str,
+    reverse: bool = False,
 ):
     """Landmark-and-turn options for a class-4 reference, or a reject reason (str).
+
+    ``reverse`` builds the return route (template_mode ``return_route``): from the
+    end pose back to the start, the same turn landmarks in reverse order with
+    every turn mirrored (a right turn walked forward is a left turn walked back),
+    after a first turn from the end heading onto the last leg reversed. That
+    first turn must have an exact label too.
 
     Mid turns come from ``route_mc.turn_clusters`` and ``turn_label``
     (``class4.mc.turn_labels_deg``: exact 90 / 135 / 180 degree labels). Each labelled turn is named
@@ -4457,6 +4485,10 @@ def _class4_route_mc(
     labels = [turn_label(m['net_deg'], mc.turn_labels_deg) for m in mids]
     if start_turn is None or any(lab is None for lab in labels):
         return 'turn_label_ambiguous'
+    if reverse:
+        start_turn = _return_start_turn(ref['actions'], rot, mc.turn_labels_deg)
+        if start_turn is None:
+            return 'return_start_ambiguous'
     turn_points = [(m, lab) for m, lab in zip(mids, labels) if lab != 'straight']
     n_steps = len(turn_points) + 1
     n_turns = len(turn_points) + (start_turn != 'straight')
@@ -4504,15 +4536,21 @@ def _class4_route_mc(
     if not kept:
         return 'turn_landmark_not_in_frames'
 
+    turns = [lab for _m, lab in turn_points]
+    if reverse:
+        turns = [FLIP[lab] for lab in reversed(turns)]
+        ids, names, gaps = ids[::-1], names[::-1], gaps[::-1]
     route_steps = {
         'start_turn': start_turn,
-        'turns': [lab for _m, lab in turn_points],
+        'turns': turns,
         'landmark_ids': ids,
         'landmark_names': names,
         'landmark_gaps_m': gaps,
         'named_turns': len(named_ids),
         'total_turns': len(turn_points),
     }
+    if reverse:
+        route_steps['direction'] = 'return'
     options = _route_options(route_steps, key)
     if options is None:
         return 'no_2x2_option_set'
@@ -5140,6 +5178,60 @@ def _walk_turn_boundaries(episode: dict, rotation_deg: float) -> list[dict]:
     return out
 
 
+def _route_stretch_fact(
+    mc_route: dict, *, mode: str, t0: int, t1: int, ref: dict, node,
+    start_pos, end_pos,
+) -> PlannedFact:
+    """Route-knowledge MC fact for one walk stretch (``route_mc`` or ``return_route``)."""
+    steps_info = mc_route['route_steps']
+    largest = mc_route['frame_variants'][-1]
+    shown, images, roles = (
+        largest['shown_frame_steps'], largest['image_paths'], largest['image_roles']
+    )
+    return PlannedFact(
+        construct='route_knowledge',
+        status='ok',
+        query_step=t1,
+        encoding_step=t0,
+        answer_label=mc_route['answer_label'],
+        answer_source=[
+            f'agent_actions[{t0}<step<={t1}]',
+            f'agent_trajectory[{t0}→{t1}]',
+            *(f'object_catalog[{oid}].aabb' for oid in mc_route['turn_landmark_ids']),
+        ],
+        options_pool=mc_route['options_pool'],
+        distractor_seeds=mc_route['distractor_seeds'],
+        image_paths=images,
+        extra={
+            'template_mode': mode,
+            'template_index': 0,
+            'route_steps': steps_info,
+            'n_route_steps': mc_route['n_route_steps'],
+            'named_turns': steps_info['named_turns'],
+            'total_turns': steps_info['total_turns'],
+            'consensus_heuristic_agrees': mc_route['consensus_heuristic_agrees'],
+            'route_options_key': mc_route['route_options_key'],
+            'turn_landmark_ids': mc_route['turn_landmark_ids'],
+            'source_frame': largest['source_frame'],
+            'goal_frame': largest['goal_frame'],
+            'shown_frame_steps': shown,
+            'max_shown_gap_steps': _max_gap_steps(shown),
+            'image_roles': roles,
+            'frame_variants': mc_route['frame_variants'],
+            'source_node': node,
+            'turn_count': int(ref['turn_count']),
+            'action_sequence': ref['actions'],
+            'start_heading_deg': ref['start_heading_deg'],
+            'start_pos': start_pos,
+            'goal_pos': list(_xyz_tuple(end_pos) or []),
+            'answer_format': 'route_mc',
+            'scoring': 'mcq',
+            'graph_scope': 'traversed',
+            'frame_of_reference': 'egocentric',
+        },
+    )
+
+
 def _plan_route_stretches(episode: dict, graph, max_items) -> tuple[list[PlannedFact], Counter]:
     """Multiple-choice route items from stretches of the recorded walk.
 
@@ -5221,65 +5313,26 @@ def _plan_route_stretches(episode: dict, graph, max_items) -> tuple[list[Planned
                 rejects['actions_unusable'] += 1
                 continue
             key = f'route_knowledge|stretch|{t0}|{t1}'
-            mc_route = _class4_route_mc(
-                episode, graph, ref, variants, source_id='', goal_id='', key=key
-            )
-            if isinstance(mc_route, str):
-                rejects[mc_route] += 1
-                continue
-            steps_info = mc_route['route_steps']
-            largest = mc_route['frame_variants'][-1]
-            shown, images, roles = (
-                largest['shown_frame_steps'], largest['image_paths'], largest['image_roles']
-            )
-            fact = PlannedFact(
-                construct='route_knowledge',
-                status='ok',
-                query_step=t1,
-                encoding_step=t0,
-                answer_label=mc_route['answer_label'],
-                answer_source=[
-                    f'agent_actions[{t0}<step<={t1}]',
-                    f'agent_trajectory[{t0}→{t1}]',
-                    *(f'object_catalog[{oid}].aabb' for oid in mc_route['turn_landmark_ids']),
-                ],
-                options_pool=mc_route['options_pool'],
-                distractor_seeds=mc_route['distractor_seeds'],
-                image_paths=images,
-                extra={
-                    'template_mode': 'route_mc',
-                    'template_index': 0,
-                    'route_steps': steps_info,
-                    'n_route_steps': mc_route['n_route_steps'],
-                    'named_turns': steps_info['named_turns'],
-                    'total_turns': steps_info['total_turns'],
-                    'consensus_heuristic_agrees': mc_route['consensus_heuristic_agrees'],
-                    'route_options_key': key,
-                    'turn_landmark_ids': mc_route['turn_landmark_ids'],
-                    'source_frame': largest['source_frame'],
-                    'goal_frame': largest['goal_frame'],
-                    'shown_frame_steps': shown,
-                    'max_shown_gap_steps': _max_gap_steps(shown),
-                    'image_roles': roles,
-                    'frame_variants': mc_route['frame_variants'],
-                    'source_node': node,
-                    'turn_count': int(ref['turn_count']),
-                    'action_sequence': ref['actions'],
-                    'start_heading_deg': ref['start_heading_deg'],
-                    'start_pos': start_pos,
-                    'goal_pos': list(_xyz_tuple(end_pos) or []),
-                    'answer_format': 'route_mc',
-                    'scoring': 'mcq',
-                    'graph_scope': 'traversed',
-                    'frame_of_reference': 'egocentric',
-                },
-            )
-            rank = (
-                steps_info['named_turns'] / max(1, steps_info['total_turns']),
-                steps_info['total_turns'],
-                -t0,
-            )
-            scored.append((rank, fact))
+            for mode, reverse in (('route_mc', False), ('return_route', True)):
+                mc_route = _class4_route_mc(
+                    episode, graph, ref, variants, source_id='', goal_id='',
+                    key=key if not reverse else f'{key}|return', reverse=reverse,
+                )
+                if isinstance(mc_route, str):
+                    rejects[mc_route if not reverse else f'return_{mc_route}'] += 1
+                    continue
+                fact = _route_stretch_fact(
+                    mc_route, mode=mode, t0=t0, t1=t1, ref=ref, node=node,
+                    start_pos=start_pos, end_pos=end_pos,
+                )
+                steps_info = mc_route['route_steps']
+                rank = (
+                    steps_info['named_turns'] / max(1, steps_info['total_turns']),
+                    steps_info['total_turns'],
+                    -t0,
+                    not reverse,
+                )
+                scored.append((rank, fact))
     scored.sort(key=lambda item: item[0], reverse=True)
     return [fact for _rank, fact in scored[:max_items]], rejects
 

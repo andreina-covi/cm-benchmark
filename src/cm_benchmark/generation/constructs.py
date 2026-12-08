@@ -135,6 +135,15 @@ CONSTRUCT_TEMPLATES = {
                 'the walk you took from the start to the end point?'
             ),
         ],
+        # Same stretch walked back: start at frame j, end at frame i. The options are
+        # the walk reversed with mirrored turns (invariant 4: frames only, no move).
+        'return_route': [
+            (
+                'Start at your position in frame {j}, facing as in frame {j}. '
+                'The end point is your position in frame {i}. Which route takes you '
+                'from the start back to the end point?'
+            ),
+        ],
         'action_sequence': [
             (
                 'Start at your position in frame {i}, facing as in frame {i} '

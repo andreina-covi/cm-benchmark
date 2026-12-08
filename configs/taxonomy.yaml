@@ -289,6 +289,10 @@ class_4:
         Start at your position in frame {i}, facing as in frame {i}.
         The end point is your position in frame {j}. Which route retraces
         the walk you took from the start to the end point?
+        / (return_route) Start at your position in frame {j}, facing as in frame {j}.
+        The end point is your position in frame {i}. Which route takes you from
+        the start back to the end point? (same stretch walked back: landmarks in
+        reverse order, every turn mirrored, first turn from the end heading)
       ground_truth_method: >
         Multiple choice: for each run of 2-4 consecutive labelled turns of the
         recorded walk (glances dropped), the stretch runs from after the

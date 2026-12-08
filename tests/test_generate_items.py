@@ -1249,10 +1249,10 @@ def test_route_stretch_is_multiple_choice_2x2(u_corridor_episode):
     from cm_benchmark.generation.route_mc import consensus_pick
 
     facts = _route_mc(plan_route_knowledge(u_corridor_episode, max_items=5))
-    assert len(facts) == 1
-    fact = facts[0]
+    assert sorted(f.extra['template_mode'] for f in facts) == ['return_route', 'route_mc']
+    fact = next(f for f in facts if f.extra['template_mode'] == 'route_mc')
     extra = fact.extra
-    assert extra['scoring'] == 'mcq' and extra['template_mode'] == 'route_mc'
+    assert extra['scoring'] == 'mcq'
     assert 'source_landmark_id' not in extra
     steps = extra['route_steps']
     assert steps['turns'] == ['right', 'right']
@@ -1275,6 +1275,46 @@ def test_route_stretch_is_multiple_choice_2x2(u_corridor_episode):
     )
     q = _core_question(fact)
     assert 'frame 1' in q and f'frame {len(shown)}' in q
+
+
+def test_return_route_reverses_landmarks_and_mirrors_turns(u_corridor_episode):
+    """Walked back, the corridor is: turn around, Sofa, turn left, Armchair, turn left."""
+    from cm_benchmark.generation.planner import plan_route_knowledge
+
+    facts = _route_mc(plan_route_knowledge(u_corridor_episode, max_items=5))
+    fwd = next(f for f in facts if f.extra['template_mode'] == 'route_mc')
+    ret = next(f for f in facts if f.extra['template_mode'] == 'return_route')
+    steps = ret.extra['route_steps']
+    assert steps['direction'] == 'return'
+    assert steps['turns'] == ['left', 'left']
+    assert steps['landmark_names'] == ['Sofa', 'Armchair']
+    assert ret.answer_label == (
+        'Turn around, walk to the Sofa, turn left, walk to the Armchair, turn left, '
+        'walk to the end point'
+    )
+    assert ret.extra['shown_frame_steps'] == fwd.extra['shown_frame_steps']
+    assert len(set(ret.options_pool)) == 4
+    q = _core_question(ret)
+    n = len(ret.extra['shown_frame_steps'])
+    assert q.startswith(f'Start at your position in frame {n}, facing as in frame {n}.')
+    assert 'The end point is your position in frame 1.' in q
+
+
+def test_return_start_turn_uses_turns_after_the_last_move():
+    from cm_benchmark.generation.planner import _return_start_turn
+
+    labels = (90.0, 135.0, 180.0)
+    assert _return_start_turn(['move_ahead'], 45.0, labels) == 'around'
+    # Turned right 90 after the last move: the way back is another right 90.
+    assert _return_start_turn(['move_ahead', 'rotate_right', 'rotate_right'], 45.0, labels) == 'right'
+    assert _return_start_turn(['move_ahead', 'rotate_right'], 45.0, labels) == 'sharp_right'
+    # Turned left 90 after the last move: 270 deg is a 90 deg left, not a right.
+    assert _return_start_turn(['move_ahead', 'rotate_left', 'rotate_left'], 45.0, labels) == 'left'
+    # 180 deg after the last move: already facing back.
+    assert _return_start_turn(['move_ahead'] + ['rotate_left'] * 4, 45.0, labels) == 'straight'
+    # 135 deg after the last move leaves 45 deg: no exact label.
+    assert _return_start_turn(['move_ahead'] + ['rotate_left'] * 3, 45.0, labels) is None
+    assert _return_start_turn(['rotate_left'], 45.0, labels) is None
 
 
 def test_route_emits_hardest_pairs_first(u_corridor_episode):

@@ -240,7 +240,8 @@ def route_mc_metrics(items: list[dict[str, Any]], choices: dict[str, Optional[st
     ``consensus_shortcut``: the
     accuracy a text-only "pick the option closest to the others" rule gets on
     the same items (from ``context.consensus_heuristic_agrees``; about 0.25 in
-    the 2x2 design). Free-action items (no options) are left out; see
+    the 2x2 design), and accuracy by ``template_mode`` (``route_mc`` walked
+    forward, ``return_route`` walked back). Free-action items (no options) are left out; see
     ``free_action_descriptives``.
     """
     picked = [
@@ -262,6 +263,7 @@ def route_mc_metrics(items: list[dict[str, Any]], choices: dict[str, Optional[st
         by_steps: dict = {}
         by_style: dict = {}
         by_naming: dict = {}
+        by_template: dict = {}
         for it, r in results:
             ctx = _item_extra(it)
             steps = ctx.get('n_route_steps')
@@ -274,6 +276,7 @@ def route_mc_metrics(items: list[dict[str, Any]], choices: dict[str, Optional[st
                 (by_steps, steps),
                 (by_style, it.get('question_style')),
                 (by_naming, naming),
+                (by_template, ctx.get('template_mode')),
             ):
                 cell = table.setdefault(key, [0, 0])
                 cell[0] += int(r['correct'])
@@ -289,6 +292,7 @@ def route_mc_metrics(items: list[dict[str, Any]], choices: dict[str, Optional[st
             'by_n_route_steps': {s: _acc_row(c, t) for s, (c, t) in sorted(by_steps.items(), key=lambda kv: str(kv[0]))},
             'by_question_style': {s: _acc_row(c, t) for s, (c, t) in sorted(by_style.items(), key=lambda kv: str(kv[0]))},
             'by_naming': {s: _acc_row(c, t) for s, (c, t) in sorted(by_naming.items(), key=lambda kv: str(kv[0]))},
+            'by_template_mode': {s: _acc_row(c, t) for s, (c, t) in sorted(by_template.items(), key=lambda kv: str(kv[0]))},
             'distractors': distractor_choice_rates(rows, choices).get(construct, {}),
             'consensus_shortcut': shortcut / n,
         }
