@@ -365,6 +365,33 @@ def _iter_scene_results(jobs: list, workers: int) -> Iterator[tuple]:
             yield job[1], result, None
 
 
+def _scene_sources(roots: list[Path]) -> list[Path]:
+    """Every ``nav_<scene>.json`` under ``roots``, sorted by scene id.
+
+    Raises when two roots hold the same scene id, because their item files
+    would overwrite each other.
+    """
+    by_scene: dict[str, Path] = {}
+    clashes = []
+    for root in roots:
+        for source in list_nav_episode_jsons(root):
+            scene = scene_id_from_nav_json(source)
+            if scene in by_scene and by_scene[scene] != source:
+                clashes.append(f'{scene}: {by_scene[scene]} and {source}')
+            by_scene.setdefault(scene, source)
+    if clashes:
+        raise ValueError('Scene id found in more than one path: ' + '; '.join(clashes))
+    return [by_scene[scene] for scene in sorted(by_scene)]
+
+
+def _sample_sources(sources: list[Path], n: int, seed: int) -> list[Path]:
+    """``n`` scenes drawn with ``seed``, kept in scene order. All when ``n`` covers them."""
+    if n >= len(sources):
+        return list(sources)
+    picked = set(random.Random(seed).sample(range(len(sources)), n))
+    return [source for i, source in enumerate(sources) if i in picked]
+
+
 def _report_straddle_drops(drops: Optional[dict[str, int]] = None) -> None:
     """Print answer labels refused because the object straddled a direction sector."""
     if drops is None:
@@ -391,11 +418,29 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument(
         '--episode_json',
         type=Path,
+        nargs='+',
         default=None,
         help=(
-            'Nav generator JSON root, one scene folder, or one nav_<scene>.json. '
-            'Same path as ai2thor_nav_generator --output_path.'
+            'One or more nav generator JSON roots, scene folders or nav_<scene>.json '
+            'files (ai2thor_nav_generator --output_path). Scene ids must be unique '
+            'across them.'
         ),
+    )
+    parser.add_argument(
+        '--sample_scenes',
+        type=int,
+        default=None,
+        help=(
+            'Generate only N scenes drawn at random (seeded) from all the paths, '
+            'for quick iterations. The chosen scenes are listed in '
+            '<output_path>/sample_scenes.json.'
+        ),
+    )
+    parser.add_argument(
+        '--sample_seed',
+        type=int,
+        default=0,
+        help='Seed for --sample_scenes (default 0)',
     )
     parser.add_argument(
         '--output_path',
@@ -501,6 +546,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     args = parser.parse_args(argv)
     if args.batch_size < 1:
         parser.error('--batch_size must be positive')
+    if args.sample_scenes is not None and args.sample_scenes < 1:
+        parser.error('--sample_scenes must be positive')
     if args.frame_budgets is not None and min(args.frame_budgets) < 1:
         parser.error('--frame_budgets must be positive')
     if args.episode_json is None and not (args.db_path and args.episode_id):
@@ -559,7 +606,22 @@ def main(argv: Optional[list[str]] = None) -> None:
         return
 
     args._run_key = _run_key(args, cfg, constructs, styles)
-    sources = list_nav_episode_jsons(args.episode_json)
+    try:
+        sources = _scene_sources(args.episode_json)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.sample_scenes is not None:
+        n_all = len(sources)
+        sources = _sample_sources(sources, args.sample_scenes, args.sample_seed)
+        args.output_path.mkdir(parents=True, exist_ok=True)
+        (args.output_path / 'sample_scenes.json').write_text(json.dumps({
+            'sample_scenes': args.sample_scenes,
+            'sample_seed': args.sample_seed,
+            'n_available': n_all,
+            'episode_json': [str(p) for p in args.episode_json],
+            'scenes': {scene_id_from_nav_json(p): str(p) for p in sources},
+        }, indent=2))
+        print(f'Sampled {len(sources)} of {n_all} scene(s) (seed {args.sample_seed})', flush=True)
     failures = []
     gathered: list[tuple[str, list[dict]]] = []
     drops: Counter = Counter()
@@ -592,7 +654,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     _report_straddle_drops(dict(drops))
     if failures:
         raise SystemExit(
-            f'{len(failures)} scene(s) failed under {args.episode_json}'
+            f'{len(failures)} scene(s) failed under '
+            f'{", ".join(str(p) for p in args.episode_json)}'
         )
 
 

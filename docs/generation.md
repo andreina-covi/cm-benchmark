@@ -182,6 +182,8 @@ Optional flags:
 
 | Flag | Effect |
 |------|--------|
+| `--episode_json DIR [DIR ...]` | several nav roots (e.g. one per server export folder) are read as one set; a scene id found in two of them stops the run |
+| `--sample_scenes N`, `--sample_seed S` | generate only N scenes drawn with seed S (default 0) from all the paths, for quick iterations; the chosen scenes go to `<output_path>/sample_scenes.json`. Balancing runs over the sample only |
 | `--constructs a,b` | generate only these constructs |
 | `--config FILE` | partial or full config merged onto `configs/generation.yaml` (e.g. `configs/generation_max.yaml`) |
 | `--max_per_construct N` | overrides `budget.max_per_construct` |

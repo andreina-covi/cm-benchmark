@@ -2985,3 +2985,47 @@ def test_list_item_jsons_missing(tmp_path):
         list_item_jsons(empty)
     with pytest.raises(NotADirectoryError):
         list_item_jsons(tmp_path / 'missing')
+
+
+def test_generate_items_several_roots_and_sample(folder_episode, tmp_path):
+    """Scenes from several nav roots; --sample_scenes draws a seeded subset; clashes fail."""
+    import json
+
+    from cm_benchmark.generation.generate_items import main
+
+    def write_scene(root, scene):
+        episode = dict(folder_episode)
+        episode['scene'] = scene
+        episode['episode_meta'] = dict(episode.get('episode_meta') or {}, scene_id=scene)
+        dest = root / scene / f'nav_{scene}.json'
+        dest.parent.mkdir(parents=True)
+        dest.write_text(json.dumps(episode))
+
+    root_a, root_b = tmp_path / 'server_a', tmp_path / 'server_b'
+    for scene in ('house_000001', 'house_000002'):
+        write_scene(root_a, scene)
+    for scene in ('house_000003', 'house_000004'):
+        write_scene(root_b, scene)
+    no_floor = tmp_path / 'no_floor.yaml'
+    no_floor.write_text('visibility:\n  named_min_frame_fraction: 0.0\n')
+    common = ['--config', str(no_floor), '--constructs', 'egocentric_encoding',
+              '--styles', 'concise']
+
+    def run(out, *extra):
+        main(['--episode_json', str(root_a), str(root_b), '--output_path', str(out),
+              *common, *extra])
+        return sorted(p.parent.name for p in out.rglob('items_*.json'))
+
+    assert run(tmp_path / 'all') == [
+        'house_000001', 'house_000002', 'house_000003', 'house_000004']
+
+    picked = run(tmp_path / 's1', '--sample_scenes', '2', '--sample_seed', '3')
+    assert len(picked) == 2
+    assert run(tmp_path / 's2', '--sample_scenes', '2', '--sample_seed', '3') == picked
+    manifest = json.loads((tmp_path / 's1' / 'sample_scenes.json').read_text())
+    assert manifest['n_available'] == 4
+    assert sorted(manifest['scenes']) == picked
+
+    write_scene(root_b, 'house_000001')
+    with pytest.raises(SystemExit):
+        run(tmp_path / 'clash')
